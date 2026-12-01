@@ -614,7 +614,7 @@ export default function CableSchedule() {
           <ScheduleExportMenu rows={filtered} fieldData={fieldData} drumMap={drumMap} pkgMap={pkgMap} />
         </div>
 
-        <div className="cs-table-wrap">
+        <div className="cs-table-wrap cs-sticky">
           <table className="cs-table">
             <thead>
               <tr>

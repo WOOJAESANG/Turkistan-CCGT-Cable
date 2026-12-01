@@ -797,6 +797,23 @@
   -webkit-overflow-scrolling: touch;
 }
 
+/* Cable Schedule / Packing List / Drum Usage: the table scrolls inside its own box
+   so the column titles (and the filter row) stay on top */
+.cs-table-wrap.cs-sticky {
+  overflow: auto;
+  max-height: calc(100vh - 110px);
+}
+/* collapsed borders don't travel with a sticky header, so keep them on the cells */
+.cs-sticky .cs-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.cs-sticky .cs-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
 .cs-table {
   width: 100%;
   border-collapse: collapse;
@@ -1655,7 +1672,8 @@
   .cm-print-title { font-size: 16px; font-weight: 700; color: #1c1e54; }
   .cm-print-meta { font-size: 10px; color: #555; margin-top: 3px; }
 
-  .cs-table-wrap { border: none !important; box-shadow: none !important; overflow: visible !important; border-radius: 0 !important; }
+  .cs-table-wrap { border: none !important; box-shadow: none !important; overflow: visible !important; border-radius: 0 !important; max-height: none !important; }
+  .cs-sticky .cs-table thead { position: static !important; }
   .cs-table { width: 100% !important; font-size: 8.5px !important; border-collapse: collapse !important; }
   .cs-table th, .cs-table td { border: 0.5px solid #c9cdd9 !important; padding: 3px 4px !important; vertical-align: top; }
   .cs-table thead th { background: #ecedfb !important; color: #1c1e54 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }

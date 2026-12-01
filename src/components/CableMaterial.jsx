@@ -352,7 +352,7 @@ function DrumUsage({ capacity }) {
         </span>
       </div>
 
-      <div className="cs-table-wrap">
+      <div className="cs-table-wrap cs-sticky">
         <table className="cs-table">
           <thead>
             <tr>
@@ -512,7 +512,7 @@ export default function CableMaterial() {
           <ExportMenu rows={filtered} />
         </div>
 
-        <div className="cs-table-wrap">
+        <div className="cs-table-wrap cs-sticky">
           <table className="cs-table cm-table">
             <thead>
               <tr>
