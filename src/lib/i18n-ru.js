@@ -473,6 +473,7 @@ export const RU = {
   'End date': 'Дата окончания',
   'Clear date filter': 'Сбросить фильтр по дате',
   'Clear vendor filter': 'Сбросить фильтр по подрядчику',
+  '{n} vendors': 'Подрядчиков: {n}',
   'Show only records whose number is not in the cable master — they are left out of the Dashboard':
     'Показать только записи с номерами, которых нет в кабельном журнале, — они не учитываются на панели',
   'Not in master': 'Нет в журнале',

@@ -7,6 +7,47 @@ import { ambiguousDrumTag, canonDrum, capacityFor, fixDrumTypo, isPlaceholderDru
 import { t } from '../lib/i18n'
 import { isLumpSum } from '../data/cableData'
 
+// Vendor filter: tick any number of vendors; none ticked = all vendors
+function VendorPicker({ vendors, value, onChange }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const close = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
+    const esc = e => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [open])
+  const toggle = v => onChange(value.includes(v) ? value.filter(x => x !== v) : [...value, v])
+  const label = value.length === 0 ? t('All')
+    : value.length <= 2 ? value.join(', ')
+    : t('{n} vendors', { n: value.length })
+  return (
+    <div className="ca-vp" ref={ref}>
+      <button type="button" className={`ca-dr-input ca-vp-btn${value.length ? ' active' : ''}`}
+        aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className="ca-vp-label">{label}</span>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+      </button>
+      {open && (
+        <div className="ca-vp-panel" role="listbox" aria-multiselectable="true">
+          <label className="ca-vp-item ca-vp-all">
+            <input type="checkbox" checked={value.length === 0} onChange={() => onChange([])} />
+            {t('All')}
+          </label>
+          {vendors.map(v => (
+            <label key={v} className="ca-vp-item">
+              <input type="checkbox" checked={value.includes(v)} onChange={() => toggle(v)} />
+              {v}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const DATE_MIN = '2026-07-01'
 const DATE_MAX = '2028-12-31'
 
@@ -187,7 +228,7 @@ export default function CableActuals({ session }) {
   const [search, setSearch] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
-  const [vendorFilter, setVendorFilter] = useState('')
+  const [vendorFilter, setVendorFilter] = useState([])
   const [diffOnly, setDiffOnly] = useState(false)
   const [orphanOnly, setOrphanOnly] = useState(false)
   const [termFilter, setTermFilter] = useState('')
@@ -342,7 +383,7 @@ export default function CableActuals({ session }) {
         if (!dates.length) return false
         return dates.some(d => (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo))
       })
-      .filter(([, e]) => !vendorFilter || (e.vendor || '') === vendorFilter)
+      .filter(([, e]) => vendorFilter.length === 0 || vendorFilter.includes(e.vendor || ''))
       .map(([cno, e]) => {
         const design = drumMap[cno] || ''
         return {
@@ -723,17 +764,13 @@ export default function CableActuals({ session }) {
           {vendorList.length > 0 && (
             <div className="ca-date-range" style={{ gap: 4 }}>
               <span className="ca-dr-label">{t('Vendor')}</span>
-              <select
-                className={`ca-dr-input${vendorFilter ? ' active' : ''}`}
-                style={{ minWidth: 120, cursor: 'pointer' }}
+              <VendorPicker
+                vendors={vendorList}
                 value={vendorFilter}
-                onChange={e => { setVendorFilter(e.target.value); setVisibleCount(50) }}
-              >
-                <option value="">{t('All')}</option>
-                {vendorList.map(v => <option key={v} value={v}>{v}</option>)}
-              </select>
-              {vendorFilter && (
-                <button className="ca-dr-clear" title={t('Clear vendor filter')} onClick={() => setVendorFilter('')}>✕</button>
+                onChange={v => { setVendorFilter(v); setVisibleCount(50) }}
+              />
+              {vendorFilter.length > 0 && (
+                <button className="ca-dr-clear" title={t('Clear vendor filter')} onClick={() => setVendorFilter([])}>✕</button>
               )}
             </div>
           )}
