@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { t, getLang } from '../lib/i18n'
 import { isLumpSum } from '../data/cableData'
+import MultiPicker from './MultiPicker'
 
 // Pulling, termination and line-check progress per system, for the cables that have a
 // deadline: PR, EP-DCS and Early Power. ETC is left out so a large unstarted scope does
@@ -42,6 +43,12 @@ const GROUPS = [
   [/^FMS/, 'FMS'],
 ]
 const groupOf = en => GROUPS.find(([re]) => re.test(en.toUpperCase()))?.[1] || null
+// the table row a cable belongs to: a plant-system group, else its own schedule name
+const rowOf = sys => {
+  const { en, ru } = splitName(sys)
+  const group = groupOf(en)
+  return { key: group || en.toUpperCase(), en: group || en, ru: group ? '' : ru, grouped: !!group, subEn: en, subRu: ru }
+}
 
 const CAT_ORDER = ['Power', 'Control', 'I&C', 'PKG']
 const blank = () => ({ n: 0, len: 0, pn: 0, pl: 0, tc: 0, lc: 0 })
@@ -58,7 +65,7 @@ const COLS = [
 
 export default function SystemProgressSection({ master, fieldData }) {
   const [pri, setPri] = useState('All')
-  const [q, setQ] = useState('')
+  const [picked, setPicked] = useState([]) // ticked system rows; none = all
   const [sort, setSort] = useState({ key: 'len', desc: true })
   const [open, setOpen] = useState(() => new Set())
 
@@ -67,12 +74,10 @@ export default function SystemProgressSection({ master, fieldData }) {
     const by = new Map()
     for (const c of master) {
       if (isLumpSum(c) || !SCOPE.includes(c.pri) || (pri !== 'All' && c.pri !== pri)) continue
-      const { en, ru } = splitName(c.sys)
-      const group = groupOf(en)
-      const key = group || en.toUpperCase()
+      const { key, en: rowEn, ru: rowRu, grouped, subEn: en, subRu: ru } = rowOf(c.sys)
       let r = by.get(key)
-      if (!r) by.set(key, r = { key, en: group || en, ru: group ? '' : ru, pris: {}, cats: {}, subs: new Map(), ...blank() })
-      if (!group && !r.ru && ru) r.ru = ru
+      if (!r) by.set(key, r = { key, en: rowEn, ru: rowRu, pris: {}, cats: {}, subs: new Map(), ...blank() })
+      if (!grouped && !r.ru && ru) r.ru = ru
       const subKey = en.toUpperCase()
       let sub = r.subs.get(subKey)
       if (!sub) r.subs.set(subKey, sub = { key: subKey, en, ru, cats: new Set(), ...blank() })
@@ -99,11 +104,25 @@ export default function SystemProgressSection({ master, fieldData }) {
   const ru = getLang() === 'ru'
   const label = r => (ru && r.ru) || r.en
 
+  // every system row in the PR / EP-DCS / Early Power scope, whatever priority chip is on,
+  // so a ticked system stays in the list when the chip changes
+  const sysOptions = useMemo(() => {
+    if (!master) return []
+    const m = new Map()
+    for (const c of master) {
+      if (isLumpSum(c) || !SCOPE.includes(c.pri)) continue
+      const r = rowOf(c.sys)
+      const o = m.get(r.key)
+      if (!o) m.set(r.key, { value: r.key, en: r.en, ru: r.ru })
+      else if (!r.grouped && !o.ru && r.ru) o.ru = r.ru
+    }
+    return [...m.values()]
+      .map(o => ({ value: o.value, label: (ru && o.ru) || o.en }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  }, [master, ru])
+
   const shown = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    const list = needle
-      ? rows.filter(r => [r, ...r.subs].some(x => `${x.en} ${x.ru}`.toLowerCase().includes(needle)))
-      : rows
+    const list = picked.length ? rows.filter(r => picked.includes(r.key)) : rows
     const { key, desc } = sort
     const val = r => (key === 'name' ? label(r).toLowerCase() : r[key])
     return [...list].sort((a, b) => {
@@ -111,7 +130,7 @@ export default function SystemProgressSection({ master, fieldData }) {
       const d = x < y ? -1 : x > y ? 1 : 0
       return desc ? -d : d
     })
-  }, [rows, q, sort, ru]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rows, picked, sort, ru]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const tot = shown.reduce((a, r) => {
     a.n += r.n; a.len += r.len; a.pn += r.pn; a.pl += r.pl; a.tc += r.tc; a.lc += r.lc
@@ -159,8 +178,14 @@ export default function SystemProgressSection({ master, fieldData }) {
               </button>
             ))}
           </div>
-          <input className="sys-search" type="search" value={q} onChange={e => setQ(e.target.value)}
-            placeholder={t('Search system')} />
+          <div className="sys-pick">
+            <span className="ca-dr-label">{t('System')}</span>
+            <MultiPicker options={sysOptions} value={picked} onChange={setPicked} search align="right"
+              className="sys-pick-btn" countLabel={n => t('{n} systems', { n })} />
+            {picked.length > 0 && (
+              <button type="button" className="ca-dr-clear" title={t('Clear system filter')} onClick={() => setPicked([])}>✕</button>
+            )}
+          </div>
         </div>
       </div>
 

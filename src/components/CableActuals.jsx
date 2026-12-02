@@ -6,47 +6,7 @@ import { stamp } from '../lib/format'
 import { ambiguousDrumTag, canonDrum, capacityFor, fixDrumTypo, isPlaceholderDrum, sameDrum } from '../lib/drumTag'
 import { t } from '../lib/i18n'
 import { isLumpSum } from '../data/cableData'
-
-// Vendor filter: tick any number of vendors; none ticked = all vendors
-function VendorPicker({ vendors, value, onChange }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const close = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
-    const esc = e => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
-  }, [open])
-  const toggle = v => onChange(value.includes(v) ? value.filter(x => x !== v) : [...value, v])
-  const label = value.length === 0 ? t('All')
-    : value.length <= 2 ? value.join(', ')
-    : t('{n} vendors', { n: value.length })
-  return (
-    <div className="ca-vp" ref={ref}>
-      <button type="button" className={`ca-dr-input ca-vp-btn${value.length ? ' active' : ''}`}
-        aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        <span className="ca-vp-label">{label}</span>
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
-      </button>
-      {open && (
-        <div className="ca-vp-panel" role="listbox" aria-multiselectable="true">
-          <label className="ca-vp-item ca-vp-all">
-            <input type="checkbox" checked={value.length === 0} onChange={() => onChange([])} />
-            {t('All')}
-          </label>
-          {vendors.map(v => (
-            <label key={v} className="ca-vp-item">
-              <input type="checkbox" checked={value.includes(v)} onChange={() => toggle(v)} />
-              {v}
-            </label>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
+import MultiPicker from './MultiPicker'
 
 const DATE_MIN = '2026-07-01'
 const DATE_MAX = '2028-12-31'
@@ -764,8 +724,9 @@ export default function CableActuals({ session }) {
           {vendorList.length > 0 && (
             <div className="ca-date-range" style={{ gap: 4 }}>
               <span className="ca-dr-label">{t('Vendor')}</span>
-              <VendorPicker
-                vendors={vendorList}
+              <MultiPicker
+                options={vendorList.map(v => ({ value: v, label: v }))}
+                countLabel={n => t('{n} vendors', { n })}
                 value={vendorFilter}
                 onChange={v => { setVendorFilter(v); setVisibleCount(50) }}
               />

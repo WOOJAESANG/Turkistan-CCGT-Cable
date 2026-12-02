@@ -154,6 +154,10 @@ export const RU = {
   'PR + EP-DCS + Early Power cables · completed = design length of cables with a pulling date':
     'Кабели PR + EP-DCS + Early Power · выполнено = проектная длина кабелей с датой прокладки',
   'Search system': 'Поиск системы',
+  'System': 'Система',
+  'Search': 'Поиск',
+  '{n} systems': 'Систем: {n}',
+  'Clear system filter': 'Сбросить фильтр по системе',
   'Show the {n} schedule system names': 'Показать {n} названий систем из журналов',
   Systems: 'Системы',
   '{n} fully pulled': '{n} проложено полностью',
