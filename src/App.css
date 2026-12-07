@@ -791,24 +791,19 @@
   background: var(--canvas);
   border: 1px solid var(--hairline);
   border-radius: var(--rounded-lg);
-  overflow-x: auto;
-  overflow-y: hidden;
   box-shadow: var(--shadow-1);
   -webkit-overflow-scrolling: touch;
-}
-
-/* Cable Schedule / Packing List / Drum Usage: the table scrolls inside its own box
-   so the column titles (and the filter row) stay on top */
-.cs-table-wrap.cs-sticky {
+  /* every table scrolls inside its own box so the column titles (and the filter row)
+     stay on top */
   overflow: auto;
   max-height: calc(100vh - 110px);
 }
 /* collapsed borders don't travel with a sticky header, so keep them on the cells */
-.cs-sticky .cs-table {
+.cs-table-wrap .cs-table {
   border-collapse: separate;
   border-spacing: 0;
 }
-.cs-sticky .cs-table thead {
+.cs-table-wrap .cs-table thead {
   position: sticky;
   top: 0;
   z-index: 3;
@@ -1691,7 +1686,9 @@
   .cm-print-meta { font-size: 10px; color: #555; margin-top: 3px; }
 
   .cs-table-wrap { border: none !important; box-shadow: none !important; overflow: visible !important; border-radius: 0 !important; max-height: none !important; }
-  .cs-sticky .cs-table thead { position: static !important; }
+  .cs-table-wrap .cs-table thead { position: static !important; }
+  .mpl-table-wrap { max-height: none !important; overflow: visible !important; }
+  .mpl-table thead { position: static !important; }
   .cs-table { width: 100% !important; font-size: 8.5px !important; border-collapse: collapse !important; }
   .cs-table th, .cs-table td { border: 0.5px solid #c9cdd9 !important; padding: 3px 4px !important; vertical-align: top; }
   .cs-table thead th { background: #ecedfb !important; color: #1c1e54 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -1791,11 +1788,13 @@
 .mpl-kpi-sub { font-size: 11.5px; color: var(--ink-mute, #9498ad); margin-top: 2px; }
 @media (max-width: 900px) { .mpl-kpi-row { grid-template-columns: repeat(2, 1fr); } }
 
-.mpl-table-wrap { overflow-x: auto; }
+.mpl-table-wrap { overflow: auto; max-height: calc(100vh - 110px); }
 .mpl-table {
-  width: 100%; border-collapse: collapse; font-size: 13px;
+  width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px;
   font-feature-settings: "tnum";
 }
+.mpl-table thead { position: sticky; top: 0; z-index: 3; }
+.mpl-table thead th { background: var(--canvas, #fff); }
 .mpl-table th, .mpl-table td {
   padding: 9px 12px; text-align: left;
   border-bottom: 1px solid var(--hairline, #e3e8ee); white-space: nowrap;
@@ -2107,7 +2106,7 @@ select.cs-cf { padding: 4px 2px; }
 .sys-kpis small { font-size: 11px; color: #6b7280; font-variant-numeric: tabular-nums; }
 
 .sys-table-wrap { overflow: auto; max-height: 560px; border: 1px solid #eceef3; border-radius: 10px; }
-.sys-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sys-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
 .sys-table th {
   position: sticky; top: 0; z-index: 1;
   text-align: left; padding: 8px 10px; background: #f7f8fa; color: #6b7280;
