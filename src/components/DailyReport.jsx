@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react'
 import * as XLSX from 'xlsx'
-import { loadFieldData, loadDaily, saveDailyEntry, deleteDailyEntry, loadVendors, isOffline, OFFLINE_SAVE_MSG } from '../lib/dataStore'
+import { loadFieldData, loadDaily, saveDailyEntry, deleteDailyEntry, loadVendors, isOffline } from '../lib/dataStore'
 import { stamp, num } from '../lib/format'
 import { t } from '../lib/i18n'
 
@@ -64,11 +64,15 @@ export default function DailyReport({ session }) {
     if (viewer) return
     const date = form.date.trim(); const vendor = form.vendor.trim()
     if (!date || !vendor) { setFlash({ type: 'err', msg: t('Fill in the required fields — Date, Vendor') }); return }
-    if (isOffline()) { setFlash({ type: 'err', msg: t(OFFLINE_SAVE_MSG) }); return }
+    const savedHere = () => setFlash({ type: 'ok', msg: `${t('Saved on this device')} · ${date} · ${vendor} — ${t('it will be sent when the connection is back.')}` })
     saveDailyEntry(date, vendor, { pullManpower: form.pullManpower.trim(), termManpower: form.termManpower.trim() })
+      .then(state => { if (state === 'queued') savedHere() })
       .catch(err => setFlash({ type: 'err', msg: `${t('Not saved')} · ${date} · ${vendor} — ${err?.message || err}` }))
-    setFlash({ type: 'ok', msg: `${t('Saved')} · ${date} · ${vendor}` })
-    setTimeout(() => setFlash(f => (f?.type === 'ok' ? null : f)), 2600)
+    if (isOffline()) savedHere()
+    else {
+      setFlash({ type: 'ok', msg: `${t('Saved')} · ${date} · ${vendor}` })
+      setTimeout(() => setFlash(f => (f?.type === 'ok' && !f.msg.startsWith(t('Saved on this device')) ? null : f)), 2600)
+    }
   }
   const clear = () => { setForm(EMPTY); setFlash(null) }
   const editRow = r => {
@@ -76,7 +80,6 @@ export default function DailyReport({ session }) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
   const removeRow = r => {
-    if (isOffline()) { window.alert(t(OFFLINE_SAVE_MSG)); return }
     if (!window.confirm(t('Delete the manpower record for {d} · {v}? (Cable records are kept)', { d: r.date, v: r.vendor }))) return
     deleteDailyEntry(r.key).catch(err => window.alert(`${t('Not deleted')} — ${err?.message || err}`))
   }

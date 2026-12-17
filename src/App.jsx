@@ -4,6 +4,7 @@ import { supabase } from './lib/supabase'
 import { syncAll, hydrateFromDevice, clearOfflineData, getSyncState, markServerUnreachable, subscribeRealtime, unsubscribeRealtime, resetCaches, setCurrentEmail } from './lib/dataStore'
 import { requestPersistentStorage } from './lib/offlineStore'
 import OfflineBanner from './components/OfflineBanner'
+import InstallHint from './components/InstallHint'
 import Sidebar from './components/Sidebar'
 import Dashboard from './components/Dashboard'
 import MasterPlan from './components/MasterPlan'
@@ -123,6 +124,7 @@ function App() {
       />
       <main className="main-content" key={`main-${lang}`}>
         <OfflineBanner />
+        <InstallHint />
         {page === 'dashboard' && <Dashboard onNavigate={setPage} />}
         {page === 'masterplan' && <MasterPlan session={session} />}
         {page === 'schedule' && <CableSchedule />}

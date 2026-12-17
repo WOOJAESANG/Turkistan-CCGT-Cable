@@ -2219,5 +2219,49 @@ select.cs-cf { padding: 4px 2px; }
 .sync-status.is-offline { color: #a35f00; }
 .sync-status.is-offline .sync-dot { background: var(--warning); }
 .sync-when { color: var(--ink-mute); }
+.sync-pending { color: #a35f00; font-weight: 600; }
+
+/* Connected, and sending changes that were saved on the device */
+.offline-banner.is-sending { background: #eef4ff; border-bottom-color: #c9dafc; color: #1d3f8a; align-items: center; }
+.sync-spinner {
+  width: 14px; height: 14px; flex: none; border-radius: 50%;
+  border: 2px solid #c9dafc; border-top-color: #1d3f8a;
+  animation: sync-spin 0.9s linear infinite;
+}
+@keyframes sync-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sync-spinner { animation: none; } }
+
+/* Changes the server did not take */
+.sync-problems {
+  margin: 0 0 14px; padding: 10px 14px;
+  background: #fff1f0; border: 1px solid #f3c4c0; border-radius: 8px;
+  color: #8a1f17; font-size: 13px; line-height: 1.45;
+}
+.sync-problems-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sync-problems ul { margin: 6px 0 0; padding-left: 18px; }
+.sync-problems li { margin: 2px 0; overflow-wrap: anywhere; }
+.sync-problems-close {
+  flex: none; padding: 4px 14px; border-radius: 6px; cursor: pointer;
+  border: 1px solid #e3a9a3; background: #fff; color: #8a1f17; font: inherit; font-weight: 600;
+}
+.sync-problems-close:hover { background: #fde4e1; }
+.sync-problems-close:focus-visible { outline: 2px solid #8a1f17; outline-offset: 2px; }
+
+/* iPhone / iPad: how to add the app to the Home Screen */
+.install-hint {
+  display: flex; align-items: center; gap: 12px;
+  margin: 0 0 14px; padding: 10px 12px;
+  background: #f1f2fa; border: 1px solid #d5d8ee; border-radius: 10px;
+  color: #1c1e54; font-size: 13px; line-height: 1.45;
+}
+.install-hint img { flex: none; border-radius: 8px; }
+.install-hint-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.install-hint-share { vertical-align: -3px; color: #2f6fde; }
+.install-hint-close {
+  flex: none; margin-left: auto; padding: 4px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid #c4c8e6; background: #fff; color: #1c1e54; font: inherit;
+}
+.install-hint-close:focus-visible { outline: 2px solid #1c1e54; outline-offset: 2px; }
+
 .live-badge.is-offline { color: #a35f00; background: #fff7e6; }
 .live-badge.is-offline .live-dot { background: var(--warning); animation: none; }

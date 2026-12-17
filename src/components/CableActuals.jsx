@@ -310,15 +310,19 @@ export default function CableActuals({ session }) {
        t('It will be saved, but not counted in Dashboard progress.'),
        t('Please check the number again.'), '',
        t('Save anyway?')].join('\n'))) return
-    if (isOffline()) { setFlash({ type: 'err', msg: t(OFFLINE_SAVE_MSG) }); return }
     const usedDrum = fixDrumTypo(form.usedDrum, designDrum)
+    const drumNote = usedDrum !== form.usedDrum ? ` · ${t('Drum corrected to {d}', { d: usedDrum })}` : ''
+    const savedHere = () => setFlash({ type: 'ok', msg: `${t('Saved on this device')} · ${cno} — ${t('it will be sent when the connection is back.')}${drumNote}` })
     updateFieldEntry(cno, { ...form, usedDrum })
+      .then(state => { if (state === 'queued') savedHere() })
       .catch(err => setFlash({ type: 'err', msg: `${t('Not saved')} · ${cno} — ${err?.message || err}` }))
     if (usedDrum !== form.usedDrum) setField('usedDrum', usedDrum)
     setMissing(new Set())
-    setFlash({ type: 'ok', msg: `${t('Saved')} · ${cno}` +
-      (usedDrum !== form.usedDrum ? ` · ${t('Drum corrected to {d}', { d: usedDrum })}` : '') })
-    setTimeout(() => setFlash(f => (f?.type === 'ok' ? null : f)), 2800)
+    if (isOffline()) savedHere()
+    else {
+      setFlash({ type: 'ok', msg: `${t('Saved')} · ${cno}${drumNote}` })
+      setTimeout(() => setFlash(f => (f?.type === 'ok' && !f.msg.startsWith(t('Saved on this device')) ? null : f)), 2800)
+    }
   }
   const clear = () => { setTag(''); setForm(EMPTY_FORM); setPkgNo(''); setMissing(new Set()); setFlash(null) }
 
@@ -327,7 +331,6 @@ export default function CableActuals({ session }) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
   const removeRecord = cno => {
-    if (isOffline()) { window.alert(t(OFFLINE_SAVE_MSG)); return }
     if (!window.confirm(t('Delete the record for {c}?', { c: cno }))) return
     deleteFieldEntry(cno).catch(err => window.alert(`${t('Not deleted')} · ${cno} — ${err?.message || err}`))
     if (tag.trim() === cno) clear()

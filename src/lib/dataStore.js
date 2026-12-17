@@ -21,9 +21,14 @@ let syncState = {
   lastSync: null,    // ISO time of the last successful read of cable_actuals
   fromDevice: false, // the data on screen is the saved copy, not yet refreshed from the server
 }
+// Changes saved on this device and not yet on the server, and changes the server did not
+// take (someone else's later edit won, or it was refused). See "outbox" further down.
+let outbox = []
+let problems = []
+let outboxUser = null
 export function getSyncState() {
   const online = typeof navigator === 'undefined' || navigator.onLine !== false
-  return { ...syncState, offline: !online || !syncState.reachable }
+  return { ...syncState, offline: !online || !syncState.reachable, pending: outbox.length, problems }
 }
 function setSync(patch) {
   syncState = { ...syncState, ...patch }
@@ -34,7 +39,8 @@ if (typeof window !== 'undefined') {
   window.addEventListener('offline', () => window.dispatchEvent(new CustomEvent('sync-state')))
 }
 
-// Saving needs the server; while offline it is refused up front instead of looking saved.
+// Work-log and manpower entries can be saved offline (see "outbox" below). Everything else
+// (import, vendors, milestone targets) needs the server, so offline it is refused up front.
 export const OFFLINE_SAVE_MSG = 'Offline — saving is not available. Connect to the internet and try again.'
 export class OfflineError extends Error {
   constructor() { super(t(OFFLINE_SAVE_MSG)); this.name = 'OfflineError' }
@@ -69,6 +75,16 @@ function persistNow(table) {
 // Fill the caches from the device copy — only for this user, and only where the server
 // has not already answered.
 export async function hydrateFromDevice(email) {
+  // Unsent changes belong to the person who made them; a different sign-in drops them.
+  // Loaded once per user — a token renewal re-runs this, and must not overwrite the list
+  // in memory with an older copy.
+  if (email && outboxUser !== email) {
+    const ob = await offlineGet('outbox')
+    outboxUser = email
+    if (ob && ob.user === email) { outbox = ob.items || []; problems = ob.problems || [] }
+    else { outbox = []; problems = []; if (ob) await offlineSet('outbox', null) }
+    window.dispatchEvent(new CustomEvent('sync-state'))
+  }
   const meta = await offlineGet('meta')
   if (!meta) return false
   if (!email || meta.user !== email) { await clearOfflineData(); return false }
@@ -94,15 +110,22 @@ export async function hydrateFromDevice(email) {
 }
 
 // Sign-out removes the device copy so the next person on this phone sees nothing.
+// Unsent changes are only dropped when the person signs out themselves (after a warning);
+// when the server ends the sign-in on its own they are kept, and go out at the next sign-in.
+let signingOut = false
 export async function clearOfflineData() {
   for (const k of Object.keys(persistTimers)) clearTimeout(persistTimers[k])
-  await offlineClear()
+  if (signingOut) { outbox = []; problems = []; outboxUser = null }
+  await offlineClear(signingOut ? [] : ['outbox'])
+  signingOut = false
   setSync({ lastSync: null, fromDevice: false, reachable: true })
 }
 
 // Supabase signs out through the server, so with no connection it returns an error and
 // keeps the session. Then remove the stored sign-in and the device copy directly.
 export async function signOut() {
+  if (outbox.length && !window.confirm(t('Changes saved on this device and not sent yet: {n}. Signing out deletes them. Sign out anyway?', { n: outbox.length }))) return
+  signingOut = true
   const { error } = await supabase.auth.signOut()
   if (!error) return
   console.warn('[signOut] server unreachable, signing out on this device only', error)
@@ -125,6 +148,8 @@ export function syncAll() {
       // wait; the renewal fires TOKEN_REFRESHED, which starts another sync.
       const { data } = await supabase.auth.getSession()
       if (!data.session) { setSync({ reachable: false }); return }
+      // Send what was saved on the device first, so the fresh read already includes it.
+      await flushOutbox()
       await Promise.all([fetchAllFieldData(), fetchAllDaily(), fetchAllVendors(), fetchAllMilestoneTargets()])
     })().finally(() => { clearTimeout(slow); syncing = null })
   }
@@ -216,6 +241,7 @@ export async function fetchAllFieldData() {
   const next = {}
   for (const r of data || []) next[r.cable_no] = rowToEntry(r)
   cableCache = next
+  applyPendingAll('cable_actuals')
   cableLoaded = true
   window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { source: 'fetch' } }))
   const now = new Date().toISOString()
@@ -224,26 +250,10 @@ export async function fetchAllFieldData() {
   if (user) { await persistNow('cable_actuals'); await offlineSet('meta', { user, lastSync: now }) }
 }
 
-export async function updateFieldEntry(cno, patch) {
-  assertOnline()
-  const had = cno in cableCache
-  const prev = cableCache[cno]
-  const merged = { ...(prev || {}), ...patch }
-  cableCache = { ...cableCache, [cno]: merged }
-  window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: merged } }))
-  const { error } = await supabase.from('cable_actuals').upsert(entryToRow(cno, merged))
-  if (error) {
-    console.error('[updateFieldEntry]', error)
-    // Put the screen back to what the server holds, unless someone else's change has landed since.
-    if (cableCache[cno] === merged) {
-      const next = { ...cableCache }
-      if (had) next[cno] = prev; else delete next[cno]
-      cableCache = next
-      window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: prev || null } }))
-    }
-    throw error
-  }
-  persistSoon('cable_actuals')
+// Resolves 'sent' once the server has it, or 'queued' when it is kept on the device to send
+// later; rejects if the server refused it (the screen then shows the server's value again).
+export function updateFieldEntry(cno, patch) {
+  return queueChange('cable_actuals', cno, patch)
 }
 
 // Bulk import path. Writing 500 rows as 500 separate requests trips Supabase's rate limit
@@ -308,24 +318,8 @@ export async function bulkUpsertFieldEntries(items, onProgress) {
   return failed
 }
 
-export async function deleteFieldEntry(cno) {
-  if (!(cno in cableCache)) return
-  assertOnline()
-  const prev = cableCache[cno]
-  const next = { ...cableCache }
-  delete next[cno]
-  cableCache = next
-  window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: null } }))
-  const { error } = await supabase.from('cable_actuals').delete().eq('cable_no', cno)
-  if (error) {
-    console.error('[deleteFieldEntry]', error)
-    if (!(cno in cableCache)) {
-      cableCache = { ...cableCache, [cno]: prev }
-      window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: prev } }))
-    }
-    throw error
-  }
-  persistSoon('cable_actuals')
+export function deleteFieldEntry(cno) {
+  return queueDelete('cable_actuals', cno)
 }
 
 // =========================================================
@@ -359,58 +353,260 @@ export async function fetchAllDaily() {
   const next = {}
   for (const r of data || []) next[`${r.work_date}|${r.vendor}`] = dailyRowToEntry(r)
   dailyCache = next
+  applyPendingAll('daily_manpower')
   dailyLoaded = true
   window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { source: 'fetch' } }))
   if (currentEmail()) await persistNow('daily_manpower')
 }
 
-export async function saveDailyEntry(date, vendor, patch) {
-  assertOnline()
-  const key = `${date}|${vendor}`
-  const existed = key in dailyCache
-  const original = dailyCache[key]
-  const prev = original || { date, vendor, pullManpower: '', termManpower: '' }
-  const merged = { ...prev, date, vendor, ...patch }
-  dailyCache = { ...dailyCache, [key]: merged }
-  window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key } }))
-  const row = {
-    work_date: date,
-    vendor,
-    pull_manpower: merged.pullManpower || null,
-    term_manpower: merged.termManpower || null,
-    updated_by: currentEmail(),
-  }
-  const { error } = await supabase.from('daily_manpower').upsert(row, { onConflict: 'work_date,vendor' })
-  if (error) {
-    console.error('[saveDailyEntry]', error)
-    if (dailyCache[key] === merged) {
-      const next = { ...dailyCache }
-      if (existed) next[key] = original; else delete next[key]
-      dailyCache = next
-      window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key } }))
-    }
-    throw error
-  }
-  persistSoon('daily_manpower')
+export function saveDailyEntry(date, vendor, patch) {
+  return queueChange('daily_manpower', `${date}|${vendor}`, patch)
 }
 
-export async function deleteDailyEntry(key) {
-  const entry = dailyCache[key]
-  if (!entry) return
-  assertOnline()
-  const next = { ...dailyCache }; delete next[key]
-  dailyCache = next
-  window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key, deleted: true } }))
-  const { error } = await supabase.from('daily_manpower').delete().eq('work_date', entry.date).eq('vendor', entry.vendor)
-  if (error) {
-    console.error('[deleteDailyEntry]', error)
-    if (!(key in dailyCache)) {
-      dailyCache = { ...dailyCache, [key]: entry }
-      window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key } }))
-    }
-    throw error
+export function deleteDailyEntry(key) {
+  return queueDelete('daily_manpower', key)
+}
+
+// =========================================================
+// Outbox — saving with or without a connection
+// Every work-log and manpower edit is first kept on the device as the list of fields that
+// changed, then sent. With no connection it waits, and goes out as soon as the server answers
+// again. Each field is checked against the server before it is written: when someone else
+// changed that same field after this edit was made, their value stays and the clash is listed
+// for the person to see. Different fields of the same cable never clash.
+// =========================================================
+const norm = v => (v == null ? '' : String(v).trim())
+const splitDailyKey = key => { const i = key.indexOf('|'); return [key.slice(0, i), key.slice(i + 1)] }
+const REQUEST_TIMEOUT_MS = 15000
+
+const SPECS = {
+  cable_actuals: {
+    fields: IMPORT_COLUMNS,
+    get: () => cableCache,
+    set: c => { cableCache = c },
+    event: 'cable-field-update',
+    detail: key => ({ cno: key }),
+    where: (q, key) => q.eq('cable_no', key),
+    toEntry: rowToEntry,
+    blank: () => ({}),
+    newRow: (key, e) => entryToRow(key, e),
+  },
+  daily_manpower: {
+    fields: { pullManpower: 'pull_manpower', termManpower: 'term_manpower' },
+    get: () => dailyCache,
+    set: c => { dailyCache = c },
+    event: 'cable-daily-update',
+    detail: key => ({ key }),
+    where: (q, key) => { const [d, v] = splitDailyKey(key); return q.eq('work_date', d).eq('vendor', v) },
+    toEntry: dailyRowToEntry,
+    blank: key => { const [date, vendor] = splitDailyKey(key); return { date, vendor, pullManpower: '', termManpower: '' } },
+    newRow: (key, e) => {
+      const [d, v] = splitDailyKey(key)
+      return { work_date: d, vendor: v, pull_manpower: norm(e.pullManpower) || null, term_manpower: norm(e.termManpower) || null, updated_by: currentEmail() }
+    },
+  },
+}
+
+let outboxSeq = 0
+const newId = () => `${Date.now().toString(36)}-${(outboxSeq++).toString(36)}`
+const findItem = (table, key) => outbox.find(o => o.table === table && o.key === key)
+
+function saveOutbox() {
+  offlineSet('outbox', { user: outboxUser, items: outbox, problems })
+  window.dispatchEvent(new CustomEvent('sync-state'))
+}
+
+// What the screen shows for one record: the server's version with this device's unsent change on top.
+function withPending(table, key, entry) {
+  const item = findItem(table, key)
+  if (!item) return entry
+  if (item.op === 'delete') return undefined
+  return { ...(entry || SPECS[table].blank(key)), ...item.patch }
+}
+function setEntry(table, key, entry) {
+  const s = SPECS[table]
+  const next = { ...s.get() }
+  if (entry) next[key] = entry; else delete next[key]
+  s.set(next)
+  window.dispatchEvent(new CustomEvent(s.event, { detail: { ...s.detail(key), data: entry || null } }))
+}
+function applyPendingAll(table) {
+  const s = SPECS[table]
+  let next = null
+  for (const o of outbox) {
+    if (o.table !== table) continue
+    next = next || { ...s.get() }
+    const e = withPending(table, o.key, next[o.key])
+    if (e) next[o.key] = e; else delete next[o.key]
   }
-  persistSoon('daily_manpower')
+  if (next) s.set(next)
+}
+// A row from the server (realtime or a write's answer), with any unsent change kept on top.
+function applyServerRow(table, key, row) {
+  setEntry(table, key, withPending(table, key, row ? SPECS[table].toEntry(row) : undefined))
+  persistSoon(table)
+}
+
+async function queueChange(table, key, patch) {
+  const s = SPECS[table]
+  const current = s.get()[key]
+  const now = new Date().toISOString()
+  const fields = Object.keys(patch).filter(f => f in s.fields)
+  let item = findItem(table, key)
+  let take
+  if (item && item.op === 'delete') {
+    // Deleted, then entered again before it was sent: write every field of the new entry.
+    Object.assign(item, { op: 'patch', patch: {}, base: {}, fieldAt: {} })
+    for (const f of fields) item.base[f] = norm(item.row?.[f])
+    take = fields
+  } else {
+    // Only the fields this edit actually changes (plus ones already waiting to be sent).
+    take = fields.filter(f => (item && f in item.patch) || norm(patch[f]) !== norm(current?.[f]))
+    if (!take.length) return item ? settle(item) : 'sent'
+    if (!item) {
+      item = { id: newId(), table, key, op: 'patch', patch: {}, base: {}, fieldAt: {}, row: current ? { ...current } : null, at: now, rev: 0 }
+      outbox.push(item)
+    }
+    // The value each field had before it was first changed here — to spot someone else's edit.
+    for (const f of take) if (!(f in item.patch)) item.base[f] = norm(current?.[f])
+  }
+  for (const f of take) {
+    item.patch[f] = patch[f]
+    item.fieldAt[f] = now
+  }
+  item.at = now
+  item.rev++
+  setEntry(table, key, { ...(current || s.blank(key)), ...patch })
+  persistSoon(table)
+  saveOutbox()
+  return settle(item)
+}
+
+async function queueDelete(table, key) {
+  const current = SPECS[table].get()[key]
+  if (!current) return 'sent'
+  const now = new Date().toISOString()
+  let item = findItem(table, key)
+  if (item) Object.assign(item, { op: 'delete', patch: {}, base: {}, fieldAt: {}, at: now })
+  else { item = { id: newId(), table, key, op: 'delete', patch: {}, base: {}, fieldAt: {}, row: { ...current }, at: now, rev: 0 }; outbox.push(item) }
+  item.rev++
+  setEntry(table, key, undefined)
+  persistSoon(table)
+  saveOutbox()
+  return settle(item)
+}
+
+// Try to send now; tell the caller whether it reached the server or is waiting on the device.
+async function settle(item) {
+  if (!isOffline()) await flushOutbox()
+  if (item.rejected) throw new Error(item.rejected)
+  return outbox.includes(item) ? 'queued' : 'sent'
+}
+
+let flushing = null
+let retryTimer = null
+export function flushOutbox() {
+  if (!flushing) flushing = runFlush().finally(() => { flushing = null })
+  return flushing
+}
+
+async function runFlush() {
+  if (!outbox.length || isOffline()) return
+  const me = currentEmail()
+  if (!me || me !== outboxUser) return
+  const { data } = await supabase.auth.getSession()
+  if (!data.session) return
+  clearTimeout(retryTimer)
+  const tried = new Map()   // item → the revision last sent, so later edits to it go out too
+  for (;;) {
+    const item = outbox.find(o => tried.get(o) !== o.rev)
+    if (!item) break
+    const rev = item.rev
+    const sent = { op: item.op, patch: { ...item.patch } }
+    tried.set(item, rev)
+    let res
+    try { res = await sendItem(item) } catch (err) { console.warn('[outbox] send failed', err); res = { retry: true } }
+    if (res.retry) {
+      setSync({ reachable: false })
+      // A connection that is up but not getting through never fires "online" again; keep trying.
+      retryTimer = setTimeout(() => syncAll(), 30000)
+      break
+    }
+    setSync({ reachable: true })
+    const at = new Date().toISOString()
+    for (const c of res.conflicts || []) problems.push({ id: newId(), table: item.table, key: item.key, at, ...c })
+    if (res.rejected) {
+      item.rejected = res.rejected
+      problems.push({ id: newId(), table: item.table, key: item.key, at, kind: 'rejected', msg: res.rejected })
+    }
+    if (item.rev === rev || res.rejected) {
+      outbox = outbox.filter(o => o !== item)
+    } else if (sent.op === 'patch' && item.op === 'patch') {
+      // Edited again while this was on its way: what was just written is now the base.
+      for (const f of Object.keys(sent.patch)) item.base[f] = norm(sent.patch[f])
+      if (!item.row) item.row = { ...sent.patch }
+    } else if (sent.op === 'delete') {
+      item.row = null
+    }
+    if (res.serverRow !== undefined) applyServerRow(item.table, item.key, res.serverRow)
+    saveOutbox()
+  }
+}
+
+const isRetryable = r => r.status === 0 || r.status === 401 || r.status === 408 || r.status === 429 || r.status >= 500
+
+async function sendItem(item, attempt = 0) {
+  const s = SPECS[item.table]
+  const me = currentEmail()
+  const signal = () => AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const read = await s.where(supabase.from(item.table).select('*'), item.key).abortSignal(signal()).maybeSingle()
+  if (read.error) return isRetryable(read) ? { retry: true } : { rejected: read.error.message }
+  const server = read.data
+  const changedAt = row => Date.parse(row.updated_at || 0)
+
+  if (item.op === 'delete') {
+    if (!server) return { serverRow: null }
+    // Someone changed it after it was deleted here (or, for a record made on this device,
+    // someone else made it): keep theirs.
+    const theirsLater = item.row ? changedAt(server) > Date.parse(item.at) : server.updated_by !== me
+    if (theirsLater) return { serverRow: server, conflicts: [{ kind: 'deleteKept', by: server.updated_by, theirsAt: server.updated_at }] }
+    const del = await s.where(supabase.from(item.table).delete(), item.key).abortSignal(signal())
+    if (del.error) return isRetryable(del) ? { retry: true } : { rejected: del.error.message, serverRow: server }
+    return { serverRow: null }
+  }
+
+  const theirs = server ? s.toEntry(server) : null
+  const cols = {}
+  const conflicts = []
+  for (const [f, raw] of Object.entries(item.patch)) {
+    const mine = norm(raw)
+    const now = norm(theirs?.[f])
+    if (mine === now) continue
+    const base = item.base[f] ?? ''
+    if (server && now !== base && changedAt(server) > Date.parse(item.fieldAt[f] || item.at)) {
+      conflicts.push({ kind: 'conflict', field: f, mine, theirs: now, by: server.updated_by, theirsAt: server.updated_at })
+      continue
+    }
+    cols[s.fields[f]] = mine || (f === 'lc' ? 'Pending' : null)
+  }
+  if (!Object.keys(cols).length) return { serverRow: server, conflicts }
+
+  const res = server
+    ? await s.where(supabase.from(item.table).update({ ...cols, updated_by: me }), item.key).select().abortSignal(signal())
+    : await supabase.from(item.table).insert(s.newRow(item.key, { ...(item.row || {}), ...item.patch })).select().abortSignal(signal())
+  if (res.error) {
+    if (isRetryable(res)) return { retry: true }
+    // Someone created the same record a moment ago: read it again and update it instead.
+    if (res.error.code === '23505' && !attempt) return sendItem(item, 1)
+    return { rejected: res.error.message, serverRow: server }
+  }
+  if (!res.data?.length) return { rejected: t('The server did not accept this change.'), serverRow: server }
+  return { serverRow: res.data[0], conflicts }
+}
+
+export function dismissProblems() {
+  problems = []
+  saveOutbox()
 }
 
 // =========================================================
@@ -423,37 +619,23 @@ export function subscribeRealtime() {
   channel = supabase
     .channel('cable-changes')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'cable_actuals' }, payload => {
+      // Unsent changes made on this device stay on top of what arrives.
       if (payload.eventType === 'DELETE') {
         const cno = payload.old?.cable_no
-        if (cno && cableCache[cno]) {
-          const next = { ...cableCache }; delete next[cno]; cableCache = next
-          window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: null, remote: true } }))
-          persistSoon('cable_actuals')
-        }
+        if (cno && cableCache[cno]) applyServerRow('cable_actuals', cno, null)
       } else if (payload.new) {
-        const r = payload.new
-        cableCache = { ...cableCache, [r.cable_no]: rowToEntry(r) }
-        window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno: r.cable_no, remote: true } }))
-        persistSoon('cable_actuals')
+        applyServerRow('cable_actuals', payload.new.cable_no, payload.new)
       }
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'daily_manpower' }, payload => {
+      // The delete event carries only the row id, so find the entry by it.
       if (payload.eventType === 'DELETE') {
         const r = payload.old
-        if (r) {
-          const key = `${r.work_date}|${r.vendor}`
-          if (dailyCache[key]) {
-            const next = { ...dailyCache }; delete next[key]; dailyCache = next
-            window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key, remote: true } }))
-            persistSoon('daily_manpower')
-          }
-        }
+        const key = r && (r.work_date ? `${r.work_date}|${r.vendor}` : Object.keys(dailyCache).find(k => dailyCache[k]._id === r.id))
+        if (key && dailyCache[key]) applyServerRow('daily_manpower', key, null)
       } else if (payload.new) {
         const r = payload.new
-        const key = `${r.work_date}|${r.vendor}`
-        dailyCache = { ...dailyCache, [key]: dailyRowToEntry(r) }
-        window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key, remote: true } }))
-        persistSoon('daily_manpower')
+        applyServerRow('daily_manpower', `${r.work_date}|${r.vendor}`, r)
       }
     })
     .subscribe()
