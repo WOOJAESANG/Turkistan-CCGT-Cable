@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react'
 import * as XLSX from 'xlsx'
-import { loadFieldData, fetchAllFieldData, updateFieldEntry, bulkUpsertFieldEntries, deleteFieldEntry, loadVendors } from '../lib/dataStore'
+import { loadFieldData, fetchAllFieldData, updateFieldEntry, bulkUpsertFieldEntries, deleteFieldEntry, loadVendors, isOffline, OFFLINE_SAVE_MSG } from '../lib/dataStore'
 import { dataUrl } from '../lib/dataUrl'
 import { stamp } from '../lib/format'
 import { ambiguousDrumTag, canonDrum, capacityFor, fixDrumTypo, isPlaceholderDrum, sameDrum } from '../lib/drumTag'
@@ -209,6 +209,7 @@ export default function CableActuals({ session }) {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
+    if (isOffline()) { setImportMsg(t(OFFLINE_SAVE_MSG)); return }
     try {
       const parsed = JSON.parse(await file.text())
       const raw = parsed.entries || parsed
@@ -309,13 +310,15 @@ export default function CableActuals({ session }) {
        t('It will be saved, but not counted in Dashboard progress.'),
        t('Please check the number again.'), '',
        t('Save anyway?')].join('\n'))) return
+    if (isOffline()) { setFlash({ type: 'err', msg: t(OFFLINE_SAVE_MSG) }); return }
     const usedDrum = fixDrumTypo(form.usedDrum, designDrum)
     updateFieldEntry(cno, { ...form, usedDrum })
+      .catch(err => setFlash({ type: 'err', msg: `${t('Not saved')} · ${cno} — ${err?.message || err}` }))
     if (usedDrum !== form.usedDrum) setField('usedDrum', usedDrum)
     setMissing(new Set())
     setFlash({ type: 'ok', msg: `${t('Saved')} · ${cno}` +
       (usedDrum !== form.usedDrum ? ` · ${t('Drum corrected to {d}', { d: usedDrum })}` : '') })
-    setTimeout(() => setFlash(null), 2800)
+    setTimeout(() => setFlash(f => (f?.type === 'ok' ? null : f)), 2800)
   }
   const clear = () => { setTag(''); setForm(EMPTY_FORM); setPkgNo(''); setMissing(new Set()); setFlash(null) }
 
@@ -324,8 +327,9 @@ export default function CableActuals({ session }) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
   const removeRecord = cno => {
+    if (isOffline()) { window.alert(t(OFFLINE_SAVE_MSG)); return }
     if (!window.confirm(t('Delete the record for {c}?', { c: cno }))) return
-    deleteFieldEntry(cno)
+    deleteFieldEntry(cno).catch(err => window.alert(`${t('Not deleted')} · ${cno} — ${err?.message || err}`))
     if (tag.trim() === cno) clear()
   }
 

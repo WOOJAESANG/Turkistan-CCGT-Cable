@@ -378,8 +378,8 @@ export default function MasterPlan({ session }) {
 
   const handleTarget = (name, date) => {
     if (!admin) return
-    if (date) saveMilestoneTarget(name, date)
-    else resetMilestoneTarget(name)
+    const done = date ? saveMilestoneTarget(name, date) : resetMilestoneTarget(name)
+    done.catch(err => window.alert(err?.message || String(err)))
   }
 
   return (

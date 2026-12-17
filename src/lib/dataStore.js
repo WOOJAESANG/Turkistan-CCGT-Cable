@@ -5,6 +5,131 @@
 // Realtime channels keep every browser in sync with other users' edits.
 
 import { supabase } from './supabase'
+import { offlineGet, offlineSet, offlineClear } from './offlineStore'
+import { t } from './i18n'
+
+// =========================================================
+// Offline support
+// Every table read from the server is also saved on the device. When the app opens it
+// shows that saved copy straight away, then replaces it with fresh server data as soon as
+// the server answers — so with no connection the last downloaded data is still on screen.
+// =========================================================
+const TABLES = ['cable_actuals', 'daily_manpower', 'vendors', 'milestone_targets']
+
+let syncState = {
+  reachable: true,   // did the last server read succeed
+  lastSync: null,    // ISO time of the last successful read of cable_actuals
+  fromDevice: false, // the data on screen is the saved copy, not yet refreshed from the server
+}
+export function getSyncState() {
+  const online = typeof navigator === 'undefined' || navigator.onLine !== false
+  return { ...syncState, offline: !online || !syncState.reachable }
+}
+function setSync(patch) {
+  syncState = { ...syncState, ...patch }
+  window.dispatchEvent(new CustomEvent('sync-state'))
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => window.dispatchEvent(new CustomEvent('sync-state')))
+  window.addEventListener('offline', () => window.dispatchEvent(new CustomEvent('sync-state')))
+}
+
+// Saving needs the server; while offline it is refused up front instead of looking saved.
+export const OFFLINE_SAVE_MSG = 'Offline — saving is not available. Connect to the internet and try again.'
+export class OfflineError extends Error {
+  constructor() { super(t(OFFLINE_SAVE_MSG)); this.name = 'OfflineError' }
+}
+export function markServerUnreachable() {
+  setSync({ reachable: false })
+}
+export function isOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
+}
+function assertOnline() {
+  if (isOffline()) throw new OfflineError()
+}
+
+const persistTimers = {}
+function snapshotOf(table) {
+  if (table === 'cable_actuals') return cableCache
+  if (table === 'daily_manpower') return dailyCache
+  if (table === 'vendors') return vendorCache
+  return targetCache
+}
+// Edits and realtime changes arrive one row at a time; write the table back shortly after.
+function persistSoon(table) {
+  clearTimeout(persistTimers[table])
+  persistTimers[table] = setTimeout(() => offlineSet(table, snapshotOf(table)), 800)
+}
+function persistNow(table) {
+  clearTimeout(persistTimers[table])
+  return offlineSet(table, snapshotOf(table))
+}
+
+// Fill the caches from the device copy — only for this user, and only where the server
+// has not already answered.
+export async function hydrateFromDevice(email) {
+  const meta = await offlineGet('meta')
+  if (!meta) return false
+  if (!email || meta.user !== email) { await clearOfflineData(); return false }
+  const [ca, dm, v, mt] = await Promise.all(TABLES.map(offlineGet))
+  if (ca && !cableLoaded) {
+    cableCache = ca; cableLoaded = true
+    window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { source: 'device' } }))
+  }
+  if (dm && !dailyLoaded) {
+    dailyCache = dm; dailyLoaded = true
+    window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { source: 'device' } }))
+  }
+  if (v && !vendorLoaded) {
+    vendorCache = v; vendorLoaded = true
+    window.dispatchEvent(new CustomEvent('vendors-update'))
+  }
+  if (mt && !targetLoaded) {
+    targetCache = mt; targetLoaded = true
+    window.dispatchEvent(new CustomEvent('milestone-targets-update'))
+  }
+  if (!syncState.lastSync) setSync({ lastSync: meta.lastSync || null, fromDevice: true })
+  return true
+}
+
+// Sign-out removes the device copy so the next person on this phone sees nothing.
+export async function clearOfflineData() {
+  for (const k of Object.keys(persistTimers)) clearTimeout(persistTimers[k])
+  await offlineClear()
+  setSync({ lastSync: null, fromDevice: false, reachable: true })
+}
+
+// Supabase signs out through the server, so with no connection it returns an error and
+// keeps the session. Then remove the stored sign-in and the device copy directly.
+export async function signOut() {
+  const { error } = await supabase.auth.signOut()
+  if (!error) return
+  console.warn('[signOut] server unreachable, signing out on this device only', error)
+  try { localStorage.removeItem(supabase.auth.storageKey) } catch { /* storage blocked */ }
+  await clearOfflineData()
+  window.location.reload()
+}
+
+let syncing = null
+export function syncAll() {
+  if (!syncing) {
+    // On a connection that is up but not getting through (site Wi-Fi with no internet),
+    // requests hang instead of failing. Say "offline" if the server hasn't answered in a while;
+    // a successful read switches it back.
+    const slow = setTimeout(() => setSync({ reachable: false }), 12000)
+    syncing = (async () => {
+      // A token that expired offline is renewed only once the server answers (and Supabase
+      // waits a minute after a failed renewal before trying again). Reading before that
+      // would run as an anonymous user, get back nothing, and wipe the device copy — so
+      // wait; the renewal fires TOKEN_REFRESHED, which starts another sync.
+      const { data } = await supabase.auth.getSession()
+      if (!data.session) { setSync({ reachable: false }); return }
+      await Promise.all([fetchAllFieldData(), fetchAllDaily(), fetchAllVendors(), fetchAllMilestoneTargets()])
+    })().finally(() => { clearTimeout(slow); syncing = null })
+  }
+  return syncing
+}
 
 function currentEmail() {
   const s = supabase.auth.getSession
@@ -87,20 +212,38 @@ export async function fetchAllRows(table, orderBy) {
 
 export async function fetchAllFieldData() {
   const { data, error } = await fetchAllRows('cable_actuals', 'cable_no')
-  if (error) { console.error('[fetchAllFieldData]', error); return }
+  if (error) { console.error('[fetchAllFieldData]', error); setSync({ reachable: false }); return }
   const next = {}
   for (const r of data || []) next[r.cable_no] = rowToEntry(r)
   cableCache = next
   cableLoaded = true
   window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { source: 'fetch' } }))
+  const now = new Date().toISOString()
+  setSync({ reachable: true, lastSync: now, fromDevice: false })
+  const user = currentEmail()
+  if (user) { await persistNow('cable_actuals'); await offlineSet('meta', { user, lastSync: now }) }
 }
 
 export async function updateFieldEntry(cno, patch) {
-  const merged = { ...(cableCache[cno] || {}), ...patch }
+  assertOnline()
+  const had = cno in cableCache
+  const prev = cableCache[cno]
+  const merged = { ...(prev || {}), ...patch }
   cableCache = { ...cableCache, [cno]: merged }
   window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: merged } }))
   const { error } = await supabase.from('cable_actuals').upsert(entryToRow(cno, merged))
-  if (error) { console.error('[updateFieldEntry]', error); throw error }
+  if (error) {
+    console.error('[updateFieldEntry]', error)
+    // Put the screen back to what the server holds, unless someone else's change has landed since.
+    if (cableCache[cno] === merged) {
+      const next = { ...cableCache }
+      if (had) next[cno] = prev; else delete next[cno]
+      cableCache = next
+      window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: prev || null } }))
+    }
+    throw error
+  }
+  persistSoon('cable_actuals')
 }
 
 // Bulk import path. Writing 500 rows as 500 separate requests trips Supabase's rate limit
@@ -118,6 +261,7 @@ const IMPORT_COLUMNS = {
 
 export async function bulkUpsertFieldEntries(items, onProgress) {
   const CHUNK = 100
+  assertOnline()
 
   // Re-read first, so the local view of these cables matches the server before we touch
   // them and the caller's verification compares against reality.
@@ -160,17 +304,28 @@ export async function bulkUpsertFieldEntries(items, onProgress) {
     onProgress?.(Math.min(i + CHUNK, rows.length), rows.length)
   }
   window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { source: 'bulk' } }))
+  persistSoon('cable_actuals')
   return failed
 }
 
 export async function deleteFieldEntry(cno) {
   if (!(cno in cableCache)) return
+  assertOnline()
+  const prev = cableCache[cno]
   const next = { ...cableCache }
   delete next[cno]
   cableCache = next
   window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: null } }))
   const { error } = await supabase.from('cable_actuals').delete().eq('cable_no', cno)
-  if (error) console.error('[deleteFieldEntry]', error)
+  if (error) {
+    console.error('[deleteFieldEntry]', error)
+    if (!(cno in cableCache)) {
+      cableCache = { ...cableCache, [cno]: prev }
+      window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: prev } }))
+    }
+    throw error
+  }
+  persistSoon('cable_actuals')
 }
 
 // =========================================================
@@ -206,11 +361,15 @@ export async function fetchAllDaily() {
   dailyCache = next
   dailyLoaded = true
   window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { source: 'fetch' } }))
+  if (currentEmail()) await persistNow('daily_manpower')
 }
 
 export async function saveDailyEntry(date, vendor, patch) {
+  assertOnline()
   const key = `${date}|${vendor}`
-  const prev = dailyCache[key] || { date, vendor, pullManpower: '', termManpower: '' }
+  const existed = key in dailyCache
+  const original = dailyCache[key]
+  const prev = original || { date, vendor, pullManpower: '', termManpower: '' }
   const merged = { ...prev, date, vendor, ...patch }
   dailyCache = { ...dailyCache, [key]: merged }
   window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key } }))
@@ -222,17 +381,36 @@ export async function saveDailyEntry(date, vendor, patch) {
     updated_by: currentEmail(),
   }
   const { error } = await supabase.from('daily_manpower').upsert(row, { onConflict: 'work_date,vendor' })
-  if (error) { console.error('[saveDailyEntry]', error); throw error }
+  if (error) {
+    console.error('[saveDailyEntry]', error)
+    if (dailyCache[key] === merged) {
+      const next = { ...dailyCache }
+      if (existed) next[key] = original; else delete next[key]
+      dailyCache = next
+      window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key } }))
+    }
+    throw error
+  }
+  persistSoon('daily_manpower')
 }
 
 export async function deleteDailyEntry(key) {
   const entry = dailyCache[key]
   if (!entry) return
+  assertOnline()
   const next = { ...dailyCache }; delete next[key]
   dailyCache = next
   window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key, deleted: true } }))
   const { error } = await supabase.from('daily_manpower').delete().eq('work_date', entry.date).eq('vendor', entry.vendor)
-  if (error) console.error('[deleteDailyEntry]', error)
+  if (error) {
+    console.error('[deleteDailyEntry]', error)
+    if (!(key in dailyCache)) {
+      dailyCache = { ...dailyCache, [key]: entry }
+      window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key } }))
+    }
+    throw error
+  }
+  persistSoon('daily_manpower')
 }
 
 // =========================================================
@@ -250,11 +428,13 @@ export function subscribeRealtime() {
         if (cno && cableCache[cno]) {
           const next = { ...cableCache }; delete next[cno]; cableCache = next
           window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno, data: null, remote: true } }))
+          persistSoon('cable_actuals')
         }
       } else if (payload.new) {
         const r = payload.new
         cableCache = { ...cableCache, [r.cable_no]: rowToEntry(r) }
         window.dispatchEvent(new CustomEvent('cable-field-update', { detail: { cno: r.cable_no, remote: true } }))
+        persistSoon('cable_actuals')
       }
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'daily_manpower' }, payload => {
@@ -265,6 +445,7 @@ export function subscribeRealtime() {
           if (dailyCache[key]) {
             const next = { ...dailyCache }; delete next[key]; dailyCache = next
             window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key, remote: true } }))
+            persistSoon('daily_manpower')
           }
         }
       } else if (payload.new) {
@@ -272,6 +453,7 @@ export function subscribeRealtime() {
         const key = `${r.work_date}|${r.vendor}`
         dailyCache = { ...dailyCache, [key]: dailyRowToEntry(r) }
         window.dispatchEvent(new CustomEvent('cable-daily-update', { detail: { key, remote: true } }))
+        persistSoon('daily_manpower')
       }
     })
     .subscribe()
@@ -309,17 +491,21 @@ export function isMilestoneTargetsLoaded() { return targetLoaded }
 export async function fetchAllMilestoneTargets() {
   const { data, error } = await fetchAllRows('milestone_targets')
   if (error) {
+    // Offline with a device copy already on screen: keep it.
+    if (targetLoaded) return
     targetCache = readTargetLS()
   } else {
     const next = {}
     for (const r of data || []) next[r.milestone] = r.target_date
     targetCache = next
+    if (currentEmail()) persistNow('milestone_targets')
   }
   targetLoaded = true
   window.dispatchEvent(new CustomEvent('milestone-targets-update'))
 }
 
 export async function saveMilestoneTarget(milestone, date) {
+  assertOnline()
   targetCache = { ...targetCache, [milestone]: date }
   writeTargetLS()
   window.dispatchEvent(new CustomEvent('milestone-targets-update'))
@@ -330,9 +516,11 @@ export async function saveMilestoneTarget(milestone, date) {
     updated_at: new Date().toISOString(),
   })
   if (error) console.error('[saveMilestoneTarget] saved locally only:', error.message)
+  persistSoon('milestone_targets')
 }
 
 export async function resetMilestoneTarget(milestone) {
+  assertOnline()
   const next = { ...targetCache }
   delete next[milestone]
   targetCache = next
@@ -340,6 +528,7 @@ export async function resetMilestoneTarget(milestone) {
   window.dispatchEvent(new CustomEvent('milestone-targets-update'))
   const { error } = await supabase.from('milestone_targets').delete().eq('milestone', milestone)
   if (error) console.error('[resetMilestoneTarget] removed locally only:', error.message)
+  persistSoon('milestone_targets')
 }
 
 // =========================================================
@@ -360,30 +549,37 @@ export async function fetchAllVendors() {
   vendorCache = data || []
   vendorLoaded = true
   window.dispatchEvent(new CustomEvent('vendors-update'))
+  if (currentEmail()) persistNow('vendors')
 }
 
 export async function addVendor(name) {
   const clean = String(name || '').trim()
   if (!clean) throw new Error('업체명을 입력하세요')
+  assertOnline()
   const { data, error } = await supabase.from('vendors').insert({ name: clean }).select().single()
   if (error) throw error
   vendorCache = [...vendorCache, data].sort((a, b) => a.name.localeCompare(b.name))
   window.dispatchEvent(new CustomEvent('vendors-update'))
+  persistSoon('vendors')
   return data
 }
 
 export async function updateVendor(id, patch) {
+  assertOnline()
   const { data, error } = await supabase.from('vendors').update(patch).eq('id', id).select().single()
   if (error) throw error
   vendorCache = vendorCache.map(v => v.id === id ? data : v)
   window.dispatchEvent(new CustomEvent('vendors-update'))
+  persistSoon('vendors')
 }
 
 export async function deleteVendor(id) {
+  assertOnline()
   const { error } = await supabase.from('vendors').delete().eq('id', id)
   if (error) throw error
   vendorCache = vendorCache.filter(v => v.id !== id)
   window.dispatchEvent(new CustomEvent('vendors-update'))
+  persistSoon('vendors')
 }
 
 // =========================================================

@@ -1,5 +1,6 @@
-import { supabase } from '../lib/supabase'
+import { signOut } from '../lib/dataStore'
 import { t, LangToggle } from '../lib/i18n'
+import { SyncStatus } from './OfflineBanner'
 
 export function isAdmin(session) {
   return session?.user?.user_metadata?.role === 'admin'
@@ -100,12 +101,13 @@ export default function Sidebar({ activePage, onNavigate, session, mobileOpen, c
       {!collapsed && (
         <div className="sidebar-footer">
           <LangToggle className="sidebar-lang" />
+          <SyncStatus />
           {session?.user?.email && (
             <div className="sidebar-user">
               <div className="sidebar-user-label">{t('Signed in')}</div>
               <div className="sidebar-user-email" title={session.user.email}>{session.user.email}</div>
               {viewer && <span className="sidebar-viewer-badge">{t('View Only')}</span>}
-              <button className="sidebar-signout" onClick={() => supabase.auth.signOut()}>{t('Sign out')}</button>
+              <button className="sidebar-signout" onClick={() => signOut()}>{t('Sign out')}</button>
             </div>
           )}
           <p>{t('Turkistan CCGT Project')}</p>
@@ -114,7 +116,7 @@ export default function Sidebar({ activePage, onNavigate, session, mobileOpen, c
       )}
       {collapsed && (
         <div className="sidebar-footer-collapsed">
-          <button className="sidebar-signout-icon" onClick={() => supabase.auth.signOut()} title={t('Sign out')}>
+          <button className="sidebar-signout-icon" onClick={() => signOut()} title={t('Sign out')}>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
               <polyline points="16 17 21 12 16 7" />

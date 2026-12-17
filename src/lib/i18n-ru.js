@@ -595,4 +595,15 @@ export const RU = {
   'No changes yet.': 'Изменений пока нет.',
   'Only administrators can open this page.': 'Эта страница доступна только администраторам.',
   'Ask an administrator if you need your password changed.': 'Чтобы сменить пароль, обратитесь к администратору.',
+  // Offline / sync
+  Offline: 'Нет связи',
+  Online: 'В сети',
+  'Synced {w}': 'Синхронизировано {w}',
+  'Showing the data saved on this device (as of {w}).': 'Показаны данные, сохранённые на этом устройстве (на {w}).',
+  'No data has been saved on this device yet — connect once to download it.': 'На этом устройстве ещё нет сохранённых данных — подключитесь к интернету, чтобы их загрузить.',
+  'Saving is turned off until the connection is back.': 'Сохранение недоступно, пока нет связи.',
+  'Offline — saving is not available. Connect to the internet and try again.': 'Нет связи — сохранение недоступно. Подключитесь к интернету и повторите.',
+  'Not saved': 'Не сохранено',
+  'Not deleted': 'Не удалено',
+  'You are offline. Sign in once while connected — after that the dashboard also opens without a connection.': 'Нет подключения к интернету. Войдите один раз при наличии связи — после этого панель будет открываться и без связи.',
 }

@@ -12,9 +12,11 @@ import MonthlyPullingChart from './MonthlyPullingChart'
 import TerminationGauges from './TerminationGauges'
 import SystemProgressSection from './SystemProgressSection'
 import { t, locale } from '../lib/i18n'
+import { useSyncState } from '../lib/useSyncState'
 
 export default function Dashboard({ onNavigate }) {
   const [master, setMaster] = useState(null)
+  const sync = useSyncState()
   const [fieldData, setFieldData] = useState({})
   const [actuals, setActuals] = useState(null)
 
@@ -87,7 +89,8 @@ export default function Dashboard({ onNavigate }) {
   const priorityPulled = master ? rollupPriorityActuals(fieldData, master) : {}
   const inspection = master ? rollupInspection(fieldData, master) : { power: 0, control: 0, iac: 0, pkg: 0 }
 
-  const today = new Date()
+  // Offline the figures are as of the last download, not today.
+  const today = sync.offline && sync.lastSync ? new Date(sync.lastSync) : new Date()
   const dateStr = today.toLocaleDateString(locale(), {
     year: 'numeric', month: '2-digit', day: '2-digit',
   })
@@ -110,9 +113,9 @@ export default function Dashboard({ onNavigate }) {
       <div className="page-header">
         <h2>{t('Cable Dashboard')}</h2>
         <div className="header-meta">
-          <div className="live-badge">
+          <div className={`live-badge${sync.offline ? ' is-offline' : ''}`}>
             <span className="live-dot" />
-            LIVE
+            {sync.offline ? 'OFFLINE' : 'LIVE'}
           </div>
           <span className="date-label">{t('as of {date}', { date: dateStr })}</span>
         </div>

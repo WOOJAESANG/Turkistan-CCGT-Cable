@@ -2190,3 +2190,34 @@ select.cs-cf { padding: 4px 2px; }
 /* Package lump sum (total only, outside progress) */
 .kpi-lump { margin-top: 4px; color: #b45309; }
 .pri-donut-lump { color: #b45309; }
+
+/* ── Offline / sync status ── */
+.offline-banner {
+  position: sticky; top: 0; z-index: 60;
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 20px;
+  background: #fff7e6;
+  border-bottom: 1px solid #f5d9a6;
+  color: #7a4a00;
+  font-size: 13px; line-height: 1.45;
+}
+.offline-banner svg { flex: none; margin-top: 1px; }
+.offline-banner strong { font-weight: 600; }
+.offline-banner-note { color: #8a5a12; }
+@media (max-width: 768px) {
+  /* sits beside the fixed menu button, in the 60px gap above the page */
+  .offline-banner { margin: -60px -12px 12px; padding: 10px 12px 10px 64px; min-height: 64px; align-items: center; font-size: 12px; }
+}
+
+.sync-status {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px;
+  margin: 10px 0 12px;
+  font-size: 11px; color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+.sync-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); flex: none; }
+.sync-status.is-offline { color: #a35f00; }
+.sync-status.is-offline .sync-dot { background: var(--warning); }
+.sync-when { color: var(--ink-mute); }
+.live-badge.is-offline { color: #a35f00; background: #fff7e6; }
+.live-badge.is-offline .live-dot { background: var(--warning); animation: none; }

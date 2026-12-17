@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { t, LangToggle } from '../lib/i18n'
 
@@ -7,6 +7,12 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
+  const [offline, setOffline] = useState(() => navigator.onLine === false)
+  useEffect(() => {
+    const on = () => setOffline(false), off = () => setOffline(true)
+    window.addEventListener('online', on); window.addEventListener('offline', off)
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
+  }, [])
 
   const submit = async e => {
     e.preventDefault()
@@ -48,6 +54,7 @@ export default function Login() {
           required
         />
 
+        {offline && <div className="login-err">{t('You are offline. Sign in once while connected — after that the dashboard also opens without a connection.')}</div>}
         {err && <div className="login-err">{err}</div>}
 
         <button className="login-btn" type="submit" disabled={busy}>
