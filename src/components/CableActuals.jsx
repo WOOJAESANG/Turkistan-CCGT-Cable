@@ -764,7 +764,7 @@ export default function CableActuals({ session }) {
             type="button"
             className={`ca-diff-toggle ca-orphan-toggle${orphanOnly ? ' on' : ''}`}
             title={t('Show only records whose number is not in the cable master — they are left out of the Dashboard')}
-            onClick={() => { setOrphanOnly(v => !v); setVisibleCount(50) }}
+            onClick={() => { if (!orphanOnly) setDiffOnly(false); setOrphanOnly(!orphanOnly); setVisibleCount(50) }}
           >
             ⛔ {t('Not in master')}
             <span className="ca-diff-count">{orphanCount}</span>
@@ -773,7 +773,7 @@ export default function CableActuals({ session }) {
             type="button"
             className={`ca-diff-toggle${diffOnly ? ' on' : ''}`}
             title={t('Show only records whose drum differs from the design')}
-            onClick={() => { setDiffOnly(v => !v); setVisibleCount(50) }}
+            onClick={() => { if (!diffOnly) setOrphanOnly(false); setDiffOnly(!diffOnly); setVisibleCount(50) }}
           >
             ⚠ {t('Drum mismatch')}
             <span className="ca-diff-count">{diffCount}</span>
