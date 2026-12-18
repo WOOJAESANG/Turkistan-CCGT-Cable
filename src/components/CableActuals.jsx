@@ -40,6 +40,10 @@ const TERM_FILTERS = {
   oneEnd: r => !!r.termDateFrom !== !!r.termDateTo,
   bothDone: r => !!(r.termDateFrom && r.termDateTo),
 }
+const LC_FILTERS = {
+  done: r => !!r.pullingDate && r.lc === 'Done',
+  notDone: r => !!r.pullingDate && r.lc !== 'Done',
+}
 
 function hasActuals(e) {
   if (!e) return false
@@ -192,6 +196,7 @@ export default function CableActuals({ session }) {
   const [diffOnly, setDiffOnly] = useState(false)
   const [orphanOnly, setOrphanOnly] = useState(false)
   const [termFilter, setTermFilter] = useState('')
+  const [lcFilter, setLcFilter] = useState('')
   const [visibleCount, setVisibleCount] = useState(50)
   const [flash, setFlash] = useState(null)
   const [importMsg, setImportMsg] = useState(null)
@@ -368,12 +373,13 @@ export default function CableActuals({ session }) {
     .filter(r => !diffOnly || r.drumDiff)
     .filter(r => !orphanOnly || r.orphan)
     .filter(r => !termFilter || TERM_FILTERS[termFilter](r))
+    .filter(r => !lcFilter || LC_FILTERS[lcFilter](r))
     .sort((a, b) => {
       const da = a.pullingDate || ''
       const db = b.pullingDate || ''
       if (da || db) return db.localeCompare(da) || a.cno.localeCompare(b.cno)
       return a.cno.localeCompare(b.cno)
-    }), [scoped, diffOnly, orphanOnly, termFilter])
+    }), [scoped, diffOnly, orphanOnly, termFilter, lcFilter])
 
   const diffCount = useMemo(() => scoped.filter(r => r.drumDiff).length, [scoped])
   const orphanCount = useMemo(() => scoped.filter(r => r.orphan).length, [scoped])
@@ -758,6 +764,22 @@ export default function CableActuals({ session }) {
             </select>
             {termFilter && (
               <button className="ca-dr-clear" title={t('Clear termination filter')} onClick={() => setTermFilter('')}>✕</button>
+            )}
+          </div>
+          <div className="ca-date-range" style={{ gap: 4 }}>
+            <span className="ca-dr-label">{t('Line Check')}</span>
+            <select
+              className={`ca-dr-input${lcFilter ? ' active' : ''}`}
+              style={{ minWidth: 150, cursor: 'pointer' }}
+              value={lcFilter}
+              onChange={e => { setLcFilter(e.target.value); setVisibleCount(50) }}
+            >
+              <option value="">{t('All')}</option>
+              <option value="done">{t('Pulled · Line check done')}</option>
+              <option value="notDone">{t('Pulled · Line check not done')}</option>
+            </select>
+            {lcFilter && (
+              <button className="ca-dr-clear" title={t('Clear line check filter')} onClick={() => setLcFilter('')}>✕</button>
             )}
           </div>
           <button
