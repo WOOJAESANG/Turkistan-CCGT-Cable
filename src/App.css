@@ -2118,6 +2118,8 @@ select.cs-cf { padding: 4px 2px; }
 .sys-table tbody tr:hover td { background: #fafaff; }
 .sys-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .sys-table td small { color: #9aa1af; font-size: 10.5px; }
+.sys-table td.sys-share b { font-size: 14px; font-weight: 700; color: #111827; }
+.sys-table td.sys-share small { display: inline-block; min-width: 30px; }
 .sys-table tfoot td {
   position: sticky; bottom: 0; background: #f5f4ff; font-weight: 700;
   border-top: 1px solid #d9d4ff; border-bottom: 0;

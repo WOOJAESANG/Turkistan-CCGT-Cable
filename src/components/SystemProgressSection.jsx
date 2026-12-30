@@ -56,6 +56,10 @@ const finish = r => ({ ...r, left: r.len - r.pl, pct: r.len ? (r.pl / r.len) * 1
 
 const num = n => Math.round(n).toLocaleString()
 const pctOf = (a, b) => (b ? (a / b) * 100 : 0)
+// Terminated / Line check cell: the percentage leads, the cable count sits small beside it
+const share = (a, b) => (
+  <td className="num sys-share"><b>{pctOf(a, b).toFixed(0)}%</b> <small>{num(a)}</small></td>
+)
 
 const COLS = [
   ['name', 'System'], ['n', 'Cables'], ['len', 'Design (m)'], ['pn', 'Pulled'],
@@ -124,7 +128,9 @@ export default function SystemProgressSection({ master, fieldData }) {
   const shown = useMemo(() => {
     const list = picked.length ? rows.filter(r => picked.includes(r.key)) : rows
     const { key, desc } = sort
-    const val = r => (key === 'name' ? label(r).toLowerCase() : r[key])
+    // Terminated / Line check show a percentage first, so they sort by it too
+    const val = r => (key === 'name' ? label(r).toLowerCase()
+      : key === 'tc' || key === 'lc' ? pctOf(r[key], r.n) : r[key])
     return [...list].sort((a, b) => {
       const x = val(a), y = val(b)
       const d = x < y ? -1 : x > y ? 1 : 0
@@ -153,8 +159,8 @@ export default function SystemProgressSection({ master, fieldData }) {
       <td className="num">{num(r.pl)}</td>
       <td className="num">{num(r.left)}</td>
       <td className="num"><div className="sys-pct"><Bar p={r.pct} /><span>{r.pct.toFixed(0)}%</span></div></td>
-      <td className="num">{num(r.tc)} <small>{pctOf(r.tc, r.n).toFixed(0)}%</small></td>
-      <td className="num">{num(r.lc)} <small>{pctOf(r.lc, r.n).toFixed(0)}%</small></td>
+      {share(r.tc, r.n)}
+      {share(r.lc, r.n)}
     </>
   )
 
@@ -255,8 +261,8 @@ export default function SystemProgressSection({ master, fieldData }) {
               <td className="num">{num(tot.pl)}</td>
               <td className="num">{num(tot.len - tot.pl)}</td>
               <td className="num"><div className="sys-pct"><Bar p={pctOf(tot.pl, tot.len)} /><span>{pctOf(tot.pl, tot.len).toFixed(1)}%</span></div></td>
-              <td className="num">{num(tot.tc)} <small>{pctOf(tot.tc, tot.n).toFixed(0)}%</small></td>
-              <td className="num">{num(tot.lc)} <small>{pctOf(tot.lc, tot.n).toFixed(0)}%</small></td>
+              {share(tot.tc, tot.n)}
+              {share(tot.lc, tot.n)}
             </tr>
           </tfoot>
         </table>
