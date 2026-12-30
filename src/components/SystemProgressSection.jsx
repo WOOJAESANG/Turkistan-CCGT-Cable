@@ -193,7 +193,7 @@ export default function SystemProgressSection({ master, fieldData }) {
   return (
     <section className="sys-prog">
       <div className="sys-tabs" role="tablist">
-        {[[false, t('All systems')], [true, 'GT #11 · #12 · #21 · #22']].map(([gt, l]) => (
+        {[[false, 'EP'], [true, 'GTG']].map(([gt, l]) => (
           <button key={l} type="button" role="tab" aria-selected={gt === gtView}
             className={`sys-tab${gt === gtView ? ' on' : ''}`} onClick={() => openTab(gt)}>{l}</button>
         ))}

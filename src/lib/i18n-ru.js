@@ -151,7 +151,6 @@ export const RU = {
   'Inspection Status': 'Статус проверки',
   'Line Check Done · By Category': 'Прозвонка выполнена · по категориям',
   'Progress by System': 'Прогресс по системам',
-  'All systems': 'Все системы',
   'GT #11 / #12 / #21 / #22 cables of all priorities · completed = design length of cables with a pulling date':
     'Кабели GT #11 / #12 / #21 / #22 всех приоритетов · выполнено = проектная длина кабелей с датой прокладки',
   'PR + EP-DCS + Early Power cables · completed = design length of cables with a pulling date':
