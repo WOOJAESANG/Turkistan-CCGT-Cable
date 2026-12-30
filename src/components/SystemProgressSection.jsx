@@ -7,7 +7,16 @@ import MultiPicker from './MultiPicker'
 // deadline: PR, EP-DCS and Early Power. ETC is left out so a large unstarted scope does
 // not bury the systems that are actually being chased.
 const SCOPE = ['PR', 'EP-DCS', 'Early Power']
-const PRI_TONE = { PR: 'pr', 'EP-DCS': 'epdcs', 'Early Power': 'ep' }
+const PRI_TONE = { PR: 'pr', 'EP-DCS': 'epdcs', 'Early Power': 'ep', ETC: 'etc' }
+// The GT tab compares the four gas turbines, so it takes every priority: GT #12 / #21 / #22
+// are ETC and would otherwise never show up here.
+const GT_VIEW = 'GT'
+const GT_ROWS = ['GT #11', 'GT #12', 'GT #21', 'GT #22']
+const inView = (c, pri) => {
+  if (isLumpSum(c)) return false
+  if (pri === GT_VIEW) return GT_ROWS.includes(rowOf(c.sys).key)
+  return SCOPE.includes(c.pri) && (pri === 'All' || c.pri === pri)
+}
 
 // I&C systems are written "ENGLISH NAME / РУССКОЕ НАЗВАНИЕ"; group on the English half so
 // the same system typed twice (with and without the Russian part) is one row.
@@ -30,6 +39,9 @@ const GROUPS = [
   [/^0\.4KV(?!.*WATER TREATMENT)|SWGR_LEB|TIE FEEDER|TR FEEDER/, '0.4kV SWGR / LEB Feeders'],
   [/^(GCB|IPB)\b/, null],
   [/GT PKG #11|GTG ?#11|GT#11|BLK #1 GTG #1 SYSTEM/, 'GT #11'],
+  [/GT PKG #12|GTG ?#12|GT#12|BLK #1 GTG #2 SYSTEM/, 'GT #12'],
+  [/GT PKG #21|GTG ?#21|GT#21|BLK #2 GTG #1 SYSTEM/, 'GT #21'],
+  [/GT PKG #22|GTG ?#22|GT#22|BLK #2 GTG #2 SYSTEM/, 'GT #22'],
   [/HRSG|HSRG|DIVERTER/, 'HRSG'],
   [/^(COMMON |BLK #1 )?(DCS|SRS)\b/, 'DCS'],
   [/FGSS|FUEL GAS|GAS METERING|^METERING SYSTEM/, 'Fuel Gas (FGSS)'],
@@ -77,7 +89,7 @@ export default function SystemProgressSection({ master, fieldData }) {
     if (!master) return []
     const by = new Map()
     for (const c of master) {
-      if (isLumpSum(c) || !SCOPE.includes(c.pri) || (pri !== 'All' && c.pri !== pri)) continue
+      if (!inView(c, pri)) continue
       const { key, en: rowEn, ru: rowRu, grouped, subEn: en, subRu: ru } = rowOf(c.sys)
       let r = by.get(key)
       if (!r) by.set(key, r = { key, en: rowEn, ru: rowRu, pris: {}, cats: {}, subs: new Map(), ...blank() })
@@ -109,12 +121,14 @@ export default function SystemProgressSection({ master, fieldData }) {
   const label = r => (ru && r.ru) || r.en
 
   // every system row in the PR / EP-DCS / Early Power scope, whatever priority chip is on,
-  // so a ticked system stays in the list when the chip changes
+  // so a ticked system stays in the list when the chip changes (the GT view lists its four)
+  const gtView = pri === GT_VIEW
+  const pickScope = gtView ? GT_VIEW : 'All'
   const sysOptions = useMemo(() => {
     if (!master) return []
     const m = new Map()
     for (const c of master) {
-      if (isLumpSum(c) || !SCOPE.includes(c.pri)) continue
+      if (!inView(c, pickScope)) continue
       const r = rowOf(c.sys)
       const o = m.get(r.key)
       if (!o) m.set(r.key, { value: r.key, en: r.en, ru: r.ru })
@@ -123,7 +137,7 @@ export default function SystemProgressSection({ master, fieldData }) {
     return [...m.values()]
       .map(o => ({ value: o.value, label: (ru && o.ru) || o.en }))
       .sort((a, b) => a.label.localeCompare(b.label))
-  }, [master, ru])
+  }, [master, ru, pickScope])
 
   const shown = useMemo(() => {
     const list = picked.length ? rows.filter(r => picked.includes(r.key)) : rows
@@ -145,6 +159,13 @@ export default function SystemProgressSection({ master, fieldData }) {
   const done = shown.filter(r => r.pn === r.n).length
 
   if (!master) return null
+
+  // ticked systems belong to one tab or the other, so switching tabs clears them
+  const openTab = gt => {
+    if (gt === gtView) return
+    setPicked([])
+    setPri(gt ? GT_VIEW : 'All')
+  }
 
   const toggle = key => setOpen(s => {
     const next = new Set(s)
@@ -171,19 +192,30 @@ export default function SystemProgressSection({ master, fieldData }) {
 
   return (
     <section className="sys-prog">
+      <div className="sys-tabs" role="tablist">
+        {[[false, t('All systems')], [true, 'GT #11 · #12 · #21 · #22']].map(([gt, l]) => (
+          <button key={l} type="button" role="tab" aria-selected={gt === gtView}
+            className={`sys-tab${gt === gtView ? ' on' : ''}`} onClick={() => openTab(gt)}>{l}</button>
+        ))}
+      </div>
+
       <div className="sys-head">
         <div>
           <h3>{t('Progress by System')}</h3>
-          <p>{t('PR + EP-DCS + Early Power cables · completed = design length of cables with a pulling date')}</p>
+          <p>{gtView
+            ? t('GT #11 / #12 / #21 / #22 cables of all priorities · completed = design length of cables with a pulling date')
+            : t('PR + EP-DCS + Early Power cables · completed = design length of cables with a pulling date')}</p>
         </div>
         <div className="sys-tools">
-          <div className="sys-chips" role="group" aria-label={t('Priority')}>
-            {['All', ...SCOPE].map(k => (
-              <button key={k} type="button" className={`sys-chip${pri === k ? ' on' : ''}`} onClick={() => setPri(k)}>
-                {k === 'All' ? t('All') : k}
-              </button>
-            ))}
-          </div>
+          {!gtView && (
+            <div className="sys-chips" role="group" aria-label={t('Priority')}>
+              {['All', ...SCOPE].map(k => (
+                <button key={k} type="button" className={`sys-chip${pri === k ? ' on' : ''}`} onClick={() => setPri(k)}>
+                  {k === 'All' ? t('All') : k}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="sys-pick">
             <span className="ca-dr-label">{t('System')}</span>
             <MultiPicker options={sysOptions} value={picked} onChange={setPicked} search align="right"
@@ -232,7 +264,7 @@ export default function SystemProgressSection({ master, fieldData }) {
                       <span title={r.ru ? `${r.en} / ${r.ru}` : r.en}>{label(r)}</span>
                     )}
                     <span className="sys-tags">
-                      {SCOPE.filter(p => r.pris[p]).map(p => (
+                      {[...SCOPE, 'ETC'].filter(p => r.pris[p]).map(p => (
                         <i key={p} className={`sys-pri sys-pri-${PRI_TONE[p]}`}>{p}{Object.keys(r.pris).length > 1 ? ` ${r.pris[p]}` : ''}</i>
                       ))}
                       <em>{cats.map(g => (cats.length > 1 ? `${t(g)} ${r.cats[g]}` : t(g))).join(' · ')}</em>
