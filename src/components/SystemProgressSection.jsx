@@ -165,6 +165,8 @@ export default function SystemProgressSection({ master, fieldData }) {
     if (gt === gtView) return
     setPicked([])
     setPri(gt ? GT_VIEW : 'All')
+    // the four units read in order (#11, #12, #21, #22); the EP list leads with the largest scope
+    setSort(gt ? { key: 'name', desc: false } : { key: 'len', desc: true })
   }
 
   const toggle = key => setOpen(s => {
